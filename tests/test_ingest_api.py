@@ -45,7 +45,7 @@ def test_push_creates_then_dedupes_and_updates(client):
 
     got = client.get('/api/v1/feed/items').json()['items'][0]
     assert got['body_md'] == '正文 **内容**'
-    assert got['category'] == '论文'
+    assert got['category'] == '前沿趋势'
     assert got['body_html'].startswith('<p>正文')
 
 
@@ -71,7 +71,8 @@ def test_field_truncation_and_bad_url(client):
     got = client.get('/api/v1/feed/items').json()['items'][0]
     assert len(got['title']) == 500
     assert len(got['kicker']) == 200
-    assert len(got['category']) == 100
+    # 分类不再保留自由文本，未知值统一归入产品动态
+    assert got['category'] == '产品动态'
     assert got['source_url'] is None
     assert got['image_url'] is None
     assert got['source_domain'] is None
@@ -90,8 +91,18 @@ def test_published_at_normalized_and_sorted_with_cursor(client):
 
 
 def test_category_and_query_filters(client):
-    push(client, [item('a', category='论文', title='压电陶瓷研究'), item('b', category='手机散热', body_md='VC 均热板')])
+    push(client, [
+        item('a', category='论文', title='压电陶瓷研究'),
+        item('b', category='手机散热', body_md='VC 均热板'),
+        item('c', category='未知分类', title='兜底条目'),
+    ])
+    # 新分类参数与旧分类参数都可用（旧值映射到新类）
+    assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'category': '前沿趋势'}).json()['items']] == ['a']
     assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'category': '论文'}).json()['items']] == ['a']
+    assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'category': '终端应用'}).json()['items']] == ['b']
+    assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'category': '手机散热'}).json()['items']] == ['b']
+    assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'category': '产品动态'}).json()['items']] == ['c']
+    assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'category': '未知分类'}).json()['items']] == ['c']
     assert [i['guid'] for i in client.get('/api/v1/feed/items', params={'q': '均热板'}).json()['items']] == ['b']
     assert client.get('/api/v1/feed/items', params={'q': '100%'}).json()['items'] == []
 

@@ -5,12 +5,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.textutil import (
+    CANONICAL_CATEGORIES,
     category_icon,
     clean_http_url,
     derive_summary,
     format_utc,
     initial_char,
     markdown_to_html,
+    normalize_category,
     parse_published_at,
     relative_time,
     source_domain,
@@ -61,14 +63,46 @@ def test_derive_summary_strips_markdown_and_truncates():
 
 
 def test_category_icons_and_initial():
-    assert category_icon('压电风扇') == '🌀'
-    assert category_icon('压电液泵') == '💧'
-    assert category_icon('驱动芯片') == '🔌'
-    assert category_icon('论文') == '🎓'
-    assert category_icon('未知分类') is None
+    assert CANONICAL_CATEGORIES == ('友商信息', '产品动态', '终端应用', '前沿趋势')
+    assert category_icon('友商信息') == '🏭'
+    assert category_icon('产品动态') == '🚀'
+    assert category_icon('终端应用') == '📱'
+    assert category_icon('前沿趋势') == '🔭'
+    # 旧分类名经规范化后仍取到新图标
+    assert category_icon('论文') == '🔭'
+    assert category_icon('压电风扇') == '🚀'
+    assert category_icon(None) is None
+    assert category_icon('   ') is None
     assert initial_char('未知分类', '标题') == '未'
     assert initial_char(None, 'hello') == 'H'
     assert initial_char(None, None) == '·'
+
+
+def test_normalize_category_maps_legacy_values_to_four_tags():
+    # 四类标准值原样保留（忽略首尾空白）
+    for name in CANONICAL_CATEGORIES:
+        assert normalize_category(name) == name
+        assert normalize_category('  ' + name + '  ') == name
+    # 旧分类精确映射
+    expected = {
+        '友商动态': '友商信息', '友商观察': '友商信息', '竞品动态': '友商信息',
+        '压电风扇': '产品动态', '压电微泵': '产品动态', '压电液泵': '产品动态', '压电气泵': '产品动态',
+        '驱动芯片': '产品动态', '待核信息': '产品动态', '选型决策': '产品动态',
+        '手机散热': '终端应用', '客户端': '终端应用',
+        '论文': '前沿趋势', '压电专利': '前沿趋势', '专利': '前沿趋势',
+    }
+    for raw, canonical in expected.items():
+        assert normalize_category(raw) == canonical, raw
+    # 关键词兜底
+    assert normalize_category('友商新品发布') == '友商信息'
+    assert normalize_category('手机散热方案') == '终端应用'
+    assert normalize_category('行业趋势洞察') == '前沿趋势'
+    assert normalize_category('压电微泵新品') == '产品动态'
+    # 未知与空值
+    assert normalize_category('完全未知的标签') == '产品动态'
+    assert normalize_category('') is None
+    assert normalize_category('   ') is None
+    assert normalize_category(None) is None
 
 
 def test_relative_time():

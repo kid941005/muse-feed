@@ -11,14 +11,15 @@ from pathlib import Path
 from .db import Database
 from .images import is_valid_media_filename, mime_for_filename
 from .textutil import (
+    CANONICAL_CATEGORIES,
     category_icon,
     derive_summary,
     format_utc,
     full_time,
     initial_char,
-    is_actionable_category,
     markdown_to_html,
     markdown_to_text,
+    normalize_category,
     parse_stored_utc,
     relative_time,
     source_domain,
@@ -67,13 +68,8 @@ def _escape_like(q: str) -> str:
 
 
 def list_categories(db: Database) -> list[str]:
-    with db.read() as conn:
-        rows = conn.execute(
-            "SELECT category FROM feed_items "
-            "WHERE category IS NOT NULL AND TRIM(category) <> '' "
-            "GROUP BY category ORDER BY COUNT(*) DESC, category ASC"
-        ).fetchall()
-    return [row["category"] for row in rows]
+    """固定返回四类标签（用户指定顺序），与库内是否有条目无关。"""
+    return list(CANONICAL_CATEGORIES)
 
 
 def media_url_for(image_path: str | None) -> str | None:
@@ -133,7 +129,7 @@ def serialize_item(row, now: datetime | None = None) -> dict:
         "content_hash": row["content_hash"] or None,
         "source_updated_at": row["source_updated_at"] or None,
         "body_long": len(markdown_to_text(body_md)) > 1200 if body_md else False,
-        "actionable": is_actionable_category(category),
+        "actionable": bool(row["actionable"]),
         "published_at": format_utc(published),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -157,7 +153,8 @@ def query_items(
     limit = max(1, min(int(limit), MAX_LIMIT))
     where: list[str] = []
     params: list[object] = []
-    category = category.strip() if isinstance(category, str) else ""
+    # 兼容旧链接/旧调用：把任意分类值收敛到四类之一；空值不过滤。
+    category = normalize_category(category) or ""
     q = q.strip() if isinstance(q, str) else ""
     if category:
         where.append("category = ?")

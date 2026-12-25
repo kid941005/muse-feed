@@ -174,7 +174,7 @@ def test_legacy_database_migrates_in_place_and_serves(tmp_path):
     db.init()  # 幂等
     with db.read() as c:
         cols = {row["name"] for row in c.execute("PRAGMA table_info(feed_items)")}
-        assert {"avatar_url", "avatar_path", "stats_json", "why_shown", "content_hash", "source_updated_at"} <= cols
+        assert {"actionable", "avatar_url", "avatar_path", "stats_json", "why_shown", "content_hash", "source_updated_at"} <= cols
         job_cols = [row["name"] for row in c.execute("PRAGMA table_info(image_jobs)")]
         assert job_cols == ["guid", "kind", "url", "attempts", "next_attempt_at", "last_error"]
         job = c.execute("SELECT * FROM image_jobs WHERE guid='old-1'").fetchone()
@@ -182,6 +182,8 @@ def test_legacy_database_migrates_in_place_and_serves(tmp_path):
         assert job["attempts"] == 2 and job["last_error"] == "timeout"
         row = c.execute("SELECT * FROM feed_items WHERE guid='old-1'").fetchone()
         assert row["title"] == "旧库条目" and row["image_path"] is None and row["content_hash"] is None
+        # 旧库分类自动收敛，原论文不是行动类
+        assert row["category"] == "前沿趋势" and row["actionable"] == 0
         assert not c.execute("SELECT name FROM sqlite_master WHERE name='image_jobs_legacy'").fetchone()
 
     # 用旧库启动应用：迁移后的待下载任务被 worker 恢复并缓存
@@ -216,6 +218,7 @@ def test_legacy_database_migrates_in_place_and_serves(tmp_path):
         assert r.status_code == 200 and r.json()["updated"] == 1
         after = client.get("/api/v1/feed/items").json()["items"][0]
         assert after["title"] == "升级后标题" and after["content_hash"] == "new-hash"
+        assert after["category"] == "产品动态"
         assert after["image_url"] == "/media/" + hashlib.sha1(new_image).hexdigest() + ".png"
         assert after["actionable"] is True and after["why_shown"] == "新理由"
         assert not (data_dir / "images" / expected).exists()

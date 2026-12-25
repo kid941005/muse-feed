@@ -436,7 +436,15 @@ class ImageWorker:
         """入队/更新任务；同 URL 的已有任务保留尝试次数与退避时间，不同 URL 重置。"""
         if kind not in _KIND_COLUMNS:
             raise ValueError(f"unknown kind: {kind}")
+        path_col, url_col = _KIND_COLUMNS[kind]
         with self.db.write() as conn:
+            # 条目可能已被 worker 抢先缓存（path 已填）或已换图/删除；此时不能再补回任务。
+            row = conn.execute(
+                f"SELECT {path_col} AS path, {url_col} AS url FROM feed_items WHERE guid = ?",
+                (guid,),
+            ).fetchone()
+            if row is None or row["path"] or row["url"] != url:
+                return
             conn.execute(
                 "INSERT INTO image_jobs (guid, kind, url, attempts, next_attempt_at) "
                 "VALUES (?, ?, ?, 0, ?) "

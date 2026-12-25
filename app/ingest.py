@@ -15,7 +15,9 @@ from .textutil import (
     clean_http_url,
     derive_summary,
     format_utc,
+    is_actionable_category,
     markdown_to_text,
+    normalize_category,
     now_iso,
     parse_published_at,
     truncate,
@@ -31,6 +33,7 @@ CATEGORY_MAX = 100
 FILLABLE_FIELDS = (
     "kicker",
     "category",
+    "actionable",
     "body_md",
     "summary",
     "source_url",
@@ -45,6 +48,7 @@ OVERWRITE_FIELDS = (
     "title",
     "kicker",
     "category",
+    "actionable",
     "body_md",
     "summary",
     "source_url",
@@ -176,11 +180,16 @@ def normalize_item(raw: object, index: int) -> dict:
     body_md = _optional_body(raw.get("body_md"))
     image_url, image_upload, image_rejected = _normalize_media(raw, "image_url", "image_base64", "image")
     avatar_url, avatar_upload, avatar_rejected = _normalize_media(raw, "avatar_url", "avatar_base64", "avatar")
+    raw_category = _optional_text(raw.get("category"), limit=CATEGORY_MAX)
+    # 行动类标记按原始分类计算（如“待核信息”“选型决策”），随后分类标签收敛为四类。
+    actionable = 1 if is_actionable_category(raw_category) else 0
+    category = normalize_category(raw_category)
     return {
         "guid": guid.strip(),
         "title": truncate(title.strip(), TITLE_MAX),
         "kicker": _optional_text(raw.get("kicker"), limit=KICKER_MAX),
-        "category": _optional_text(raw.get("category"), limit=CATEGORY_MAX),
+        "category": category,
+        "actionable": actionable,
         "body_md": body_md,
         "summary": _optional_summary(raw.get("summary"), body_md),
         "source_url": _optional_url(raw.get("source_url")),
@@ -310,6 +319,11 @@ def _plan_ingest(existing: dict[str, dict], items: list[dict], now: str) -> Inge
             if incoming is None:
                 continue
             current = row.get(name)
+            if name == "actionable":
+                # 0 是已保存的有效值；只有本次同时为空分类补上标签时，才同步写入派生的行动标记。
+                if "category" in changed:
+                    changed[name] = incoming
+                continue
             if current is None or (isinstance(current, str) and current == ""):
                 changed[name] = incoming
         for _, url_key, path_key, upload_key in _MEDIA:
@@ -423,12 +437,12 @@ def ingest(
             created_ids: dict[str, int] = {}
             for row in plan.created_rows:
                 cursor = conn.execute(
-                    "INSERT INTO feed_items (guid, title, kicker, category, body_md, summary, source_url, "
+                    "INSERT INTO feed_items (guid, title, kicker, category, actionable, body_md, summary, source_url, "
                     "image_url, image_path, avatar_url, avatar_path, stats_json, why_shown, content_hash, "
                     "source_updated_at, published_at, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
-                        row["guid"], row["title"], row["kicker"], row["category"], row["body_md"],
+                        row["guid"], row["title"], row["kicker"], row["category"], row["actionable"], row["body_md"],
                         row["summary"], row["source_url"], row["image_url"], row["image_path"],
                         row["avatar_url"], row["avatar_path"], row["stats_json"], row["why_shown"],
                         row["content_hash"], row["source_updated_at"], row["published_at"], now, now,

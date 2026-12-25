@@ -70,6 +70,7 @@ def test_content_hash_change_overwrites_and_keeps_position(client):
     newer = item("g2", title="更新的条目", published_at="2026-12-22T08:00:00+08:00")
     assert push(client, [first, newer]).status_code == 200
     before = get_item(client, "g1")
+    assert before["category"] == "前沿趋势" and before["actionable"] is False
     assert [entry["guid"] for entry in all_items(client)] == ["g2", "g1"]
 
     updated_payload = item(
@@ -95,7 +96,7 @@ def test_content_hash_change_overwrites_and_keeps_position(client):
     after = get_item(client, "g1")
     assert after["title"] == "新标题"
     assert after["kicker"] == "新眉题"
-    assert after["category"] == "选型确认"
+    assert after["category"] == "产品动态"
     assert after["body_md"] == "新正文 **粗体**"
     assert "<strong>粗体</strong>" in after["body_html"]
     assert after["summary"] == "新正文 粗体"
@@ -410,11 +411,14 @@ def test_read_api_exposes_upgrade_fields_and_page_renders_them(client):
     assert g1["why_shown"] == "<b>推荐理由</b>"
     assert g1["body_long"] is True
     assert g1["actionable"] is True
+    assert g1["category"] == "产品动态"
     assert len(g1["summary"]) == 600 and g1["summary"].endswith("…")
     assert g1["source_domain"] == "example.com"
     assert got["g2"]["body_long"] is False and got["g2"]["actionable"] is False
     assert got["g3"]["body_long"] is False and got["g3"]["actionable"] is True
     assert got["g4"]["body_long"] is True and got["g4"]["actionable"] is True
+    assert got["g2"]["category"] == "前沿趋势"
+    assert got["g3"]["category"] == "产品动态" and got["g4"]["category"] == "产品动态"
     for key in ("stats", "why_shown", "content_hash", "source_updated_at", "body_long", "actionable"):
         assert key in g1
 

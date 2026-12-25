@@ -55,7 +55,9 @@ def test_media_route_serves_cached_image(client):
 def test_api_hides_original_image_url(client):
     push(client, [item('g1', image_url='https://example.com/pic.png')])
     got = client.get('/api/v1/feed/items').json()['items'][0]
-    assert got['image_url'] is None  # 尚未缓存时也不暴露外链
+    # worker 可能已抢先完成缓存：无论是否缓存，都只能返回 None 或本地 /media/ 地址，绝不暴露外链。
+    assert got['image_url'] is None or got['image_url'].startswith('/media/')
+    assert 'example.com' not in (got['image_url'] or '')
     cached = _wait_for_image(client)
     assert cached['image_url'].startswith('/media/')
 

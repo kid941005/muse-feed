@@ -66,8 +66,10 @@ def test_default_page_layout_config_and_theme(client):
     assert 'class="filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="filter-panel"' in html
     assert 'class="filter-panel" id="filter-panel" aria-label="筛选" hidden' in html
     assert 'id="search-form"' in html and 'id="search-input"' in html
-    # 分类 chips：全部 + 已有分类，按条数降序
-    assert re.findall(r'class="chip[^"]*"[^>]*data-category="([^"]*)"', html) == ["", "论文", "手机散热"]
+    # 分类 chips：固定全部 + 四类，按用户指定顺序，与条数无关
+    assert re.findall(r'class="chip[^"]*"[^>]*data-category="([^"]*)"', html) == [
+        "", "友商信息", "产品动态", "终端应用", "前沿趋势",
+    ]
 
     # feed 数据属性
     assert 'data-limit="30"' in html
@@ -102,9 +104,9 @@ def test_show_meta_and_source_discuss_mode(tmp_path):
         assert 'data-show-meta="true"' in html
         assert 'data-discuss-mode="source"' in html
         assert 'class="meta"' in html
-        assert '<span class="meta-cat">论文</span>' in html
+        assert '<span class="meta-cat">前沿趋势</span>' in html
         assert '<span class="meta-domain">example.com</span>' in html
-        assert '<span class="meta-cat">手机散热</span>' in html
+        assert '<span class="meta-cat">终端应用</span>' in html
         # source 模式：讨论直接跳原文，不渲染 why 面板
         assert '<a class="action discuss" href="https://www.example.com/a" target="_blank" rel="noopener noreferrer">' in html
         assert '<button type="button" class="action discuss" disabled>' in html

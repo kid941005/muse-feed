@@ -117,15 +117,11 @@ a { color: inherit; }
 
 .chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
   padding: 2px 1px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
   white-space: nowrap;
-  -webkit-overflow-scrolling: touch;
 }
-.chips::-webkit-scrollbar { display: none; }
 
 .chip {
   flex: 0 0 auto;

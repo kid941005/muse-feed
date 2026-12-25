@@ -213,27 +213,74 @@ def is_actionable_category(category: str | None) -> bool:
     return any(keyword in category for keyword in ACTIONABLE_KEYWORDS)
 
 
+# ── 分类标签（固定四类）──────────────────────────────────────────────────────
+
+CANONICAL_CATEGORIES: tuple[str, ...] = ("友商信息", "产品动态", "终端应用", "前沿趋势")
+DEFAULT_CATEGORY = "产品动态"
+
+# 旧自由文本分类精确映射到四类；未列出的按关键词兜底。
+CATEGORY_ALIASES: dict[str, str] = {
+    "友商动态": "友商信息",
+    "友商观察": "友商信息",
+    "友商": "友商信息",
+    "竞品动态": "友商信息",
+    "竞品": "友商信息",
+    "竞争对手": "友商信息",
+    "压电风扇": "产品动态",
+    "压电微泵": "产品动态",
+    "压电液泵": "产品动态",
+    "压电气泵": "产品动态",
+    "驱动芯片": "产品动态",
+    "选型决策": "产品动态",
+    "待核信息": "产品动态",
+    "手机散热": "终端应用",
+    "客户端": "终端应用",
+    "论文": "前沿趋势",
+    "压电专利": "前沿趋势",
+    "专利": "前沿趋势",
+}
+
+# 关键词按顺序匹配：友商信息 → 终端应用 → 前沿趋势 → 产品动态。
+_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("友商信息", ("友商", "竞品", "竞争对手", "同行", "对手")),
+    ("终端应用", ("终端", "应用", "手机", "客户端", "可穿戴", "车载", "汽车", "医疗", "家居", "消费电子", "散热")),
+    ("前沿趋势", ("前沿", "趋势", "论文", "研究", "学术", "专利", "标准", "综述", "洞察", "报告")),
+    ("产品动态", ("产品", "风扇", "微泵", "液泵", "气泵", "芯片", "驱动", "器件", "模组", "新品", "发布", "选型", "待核", "确认", "决策", "行动", "待办")),
+)
+
+
+def normalize_category(category: str | None) -> str | None:
+    """把任意分类文本收敛为固定四类之一；空值返回 None，未知值归入产品动态。"""
+    if not isinstance(category, str):
+        return None
+    raw = category.strip()
+    if not raw:
+        return None
+    if raw in CANONICAL_CATEGORIES:
+        return raw
+    if raw in CATEGORY_ALIASES:
+        return CATEGORY_ALIASES[raw]
+    for canonical, keywords in _CATEGORY_RULES:
+        if any(keyword in raw for keyword in keywords):
+            return canonical
+    return DEFAULT_CATEGORY
+
+
 # ── 分类头像 ────────────────────────────────────────────────────────────────
 
 CATEGORY_ICONS: dict[str, str] = {
-    "压电风扇": "🌀",
-    "压电微泵": "💧",
-    "压电液泵": "💧",
-    "压电气泵": "💧",
-    "驱动芯片": "🔌",
-    "压电专利": "📄",
-    "专利": "📄",
-    "手机散热": "📱",
-    "客户端": "📱",
-    "友商动态": "🏭",
-    "论文": "🎓",
+    "友商信息": "🏭",
+    "产品动态": "🚀",
+    "终端应用": "📱",
+    "前沿趋势": "🔭",
 }
 
 
 def category_icon(category: str | None) -> str | None:
-    if not category:
+    canonical = normalize_category(category)
+    if canonical is None:
         return None
-    return CATEGORY_ICONS.get(category.strip())
+    return CATEGORY_ICONS.get(canonical)
 
 
 def initial_char(category: str | None, title: str | None) -> str:

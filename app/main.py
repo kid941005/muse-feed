@@ -38,6 +38,7 @@ from .images import (
 )
 from .ingest import MAX_BATCH, IngestValidationError, ingest
 from .ratelimit import RateLimiter
+from .textutil import normalize_category
 
 log = logging.getLogger("muse_feed")
 
@@ -302,12 +303,10 @@ def create_app(
         q: str | None = Query(default=None),
     ):
         require_read(request)
-        category = (category or "").strip()
+        category = normalize_category(category) or ""
         q = (q or "").strip()
         items, next_cursor = query_items(db, limit=DEFAULT_LIMIT, category=category, q=q)
         categories = list_categories(db)
-        if category and category not in categories:
-            categories.append(category)
         config = {
             "api": "/api/v1/feed/items",
             "cursor": next_cursor,

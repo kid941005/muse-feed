@@ -42,7 +42,7 @@ curl http://127.0.0.1:8080/healthz   # {"ok":true,"items":0}
 curl -sS -X POST http://127.0.0.1:8080/api/v1/feed/items \
   -H "Authorization: Bearer $FEED_INGEST_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"items":[{"guid":"muse-feed:demo-1","title":"示例动态","kicker":"副标题","category":"压电风扇","body_md":"正文支持 **Markdown** 与 [链接](https://example.com)","summary":"一句话摘要","source_url":"https://example.com/a","image_url":"https://example.com/a.jpg","avatar_url":"https://example.com/logo.png","stats":[{"label":"频率","value":"24 kHz"}],"why_shown":"与你关注的风扇噪声相关","content_hash":"sha256:...","source_updated_at":"2026-12-25T08:00:00+08:00","published_at":"2026-12-25T08:00:00+08:00"}]}'
+  -d '{"items":[{"guid":"muse-feed:demo-1","title":"示例动态","kicker":"副标题","category":"产品动态","body_md":"正文支持 **Markdown** 与 [链接](https://example.com)","summary":"一句话摘要","source_url":"https://example.com/a","image_url":"https://example.com/a.jpg","avatar_url":"https://example.com/logo.png","stats":[{"label":"频率","value":"24 kHz"}],"why_shown":"与你关注的风扇噪声相关","content_hash":"sha256:...","source_updated_at":"2026-12-25T08:00:00+08:00","published_at":"2026-12-25T08:00:00+08:00"}]}'
 ```
 
 回执 `{"created":1,"updated":0,"duplicated":0,"results":[{"guid":"...","status":"created","id":1}]}`。`dry_run: true` 只演算计数不落库、不写图片文件、不入队（新建项 `id` 为 `null`）。
@@ -122,12 +122,18 @@ feed.example.com {
 - 迁移：停容器后把整个 `/data` 拷到新机器的对应 volume 目录（如 `./data`），重新 `docker compose up -d` 即可；数据库、图片、头像、备份都自带。
 - 手工备份：`docker compose stop muse-feed && cp -a ./data ./data-backup-$(date +%F) && docker compose start muse-feed`
 - 恢复：停容器，把备份的 `feed.db` 覆盖回 `/data/feed.db`（同时删掉 `-wal`/`-shm`），再启动。
-- 旧库升级：新版本启动时自动迁移——为 `feed_items` 补齐新列，把旧 `image_jobs` 迁为泛化的 `image`/`avatar` 任务表，可重复执行；建议升级前先停容器备份 `data/`。
+- 旧库升级：新版本启动时自动迁移——为 `feed_items` 补齐新列，把旧 `image_jobs` 迁为泛化的 `image`/`avatar` 任务表，并把旧分类标签收敛为四类、回填 `actionable` 标记，可重复执行；建议升级前先停容器备份 `data/`。
 
 ## 6. 推送字段与更新规则
 
-必填：`guid`、`title`、`published_at`（带时区的 ISO 8601，统一存 UTC）。可选：`kicker`（≤200）、`category`（≤100）、`body_md`（Markdown，渲染时清洗）、`summary`（纯文本 ≤600，未提供时由正文派生）、`source_url`、`stats`、`why_shown`、`content_hash`、`source_updated_at`、`image_url`、`avatar_url`、`image_base64`、`avatar_base64`。`title` 超长截断到 500；只接受 http/https 的 URL，非法 URL 置空，不会让整批失败。
+必填：`guid`、`title`、`published_at`（带时区的 ISO 8601，统一存 UTC）。可选：`kicker`（≤200）、`category`（四类标签之一，见下）、`body_md`（Markdown，渲染时清洗）、`summary`（纯文本 ≤600，未提供时由正文派生）、`source_url`、`stats`、`why_shown`、`content_hash`、`source_updated_at`、`image_url`、`avatar_url`、`image_base64`、`avatar_base64`。`title` 超长截断到 500；只接受 http/https 的 URL，非法 URL 置空，不会让整批失败。
 
+- 分类标签固定为四类（顺序固定）：`友商信息`、`产品动态`、`终端应用`、`前沿趋势`。推送时可直接传这四类；为兼容旧推送，旧分类名和关键词会自动映射，未知值归入 `产品动态`：
+  - `友商信息` 🏭：友商动态、友商观察、竞品动态等；
+  - `产品动态` 🚀：压电风扇/微泵/液泵/气泵、驱动芯片、选型决策、待核信息及各类产品/器件/新品发布；
+  - `终端应用` 📱：手机散热、客户端及终端应用场景；
+  - `前沿趋势` 🔭：论文、压电专利/专利、研究、行业趋势等。
+  - 入库时保存收敛后的 `category`；读接口与 RSS 的 `<category>` 只输出这四类。`actionable`（是否显示「立即开始」）按**原始分类**是否含 `确认/待核/选型/决策/行动/待办` 计算并随库保存，因此 `待核信息`、`选型决策` 收敛为 `产品动态` 后仍保持行动类。
 - `stats`：`[{"label":"...","value":"..."}]`，label/value 可为字符串或数字（布尔及空值跳过），接口统一返回字符串；非法项跳过。
 - `source_updated_at`：带时区的 ISO 8601，统一为 UTC；无时区或非法则忽略。
 - `image_base64` / `avatar_base64`：接受裸 base64 或 `data:image/...;base64,...`；图片限 JPEG/PNG/GIF/WebP，头像额外允许 ICO；单张 ≤10MB。合法 base64 优先于 URL 并立即落盘到本地 `/media`（同时保留合法 URL 仅作来源记录）。提供了 base64 但非法时只拒该媒体字段（回执该项带 `image_rejected: true` / `avatar_rejected: true`），该字段 URL 也置空、不回退下载，不影响整条/整批入库。空串或纯空白视为未提供 base64。
@@ -143,7 +149,7 @@ feed.example.com {
 |---|---|---|
 | POST | `/api/v1/feed/items` | 推送，`Authorization: Bearer <FEED_INGEST_TOKEN>`；body `{dry_run?, items:[...]}`；同 IP 60 次/分 |
 | POST | `/api/v1/feed/items/delete` | 批量删除同步，Bearer ingest 令牌；body `{"guids":["..."]}`；返回 `{"deleted":N,"missing":M}`；清理无引用图片/头像 |
-| GET | `/api/v1/feed/items?cursor=&limit=30&category=&q=` | 游标分页 JSON `{items, next_cursor}`，`limit` 1–100；`q` 匹配标题/眉题/分类/摘要/正文 |
+| GET | `/api/v1/feed/items?cursor=&limit=30&category=&q=` | 游标分页 JSON `{items, next_cursor}`，`limit` 1–100；`category` 为四类标签之一（旧分类值自动映射，如 `论文`→`前沿趋势`）；`q` 匹配标题/眉题/分类/摘要/正文 |
 | GET | `/` | Web 信息流（首屏服务端渲染，支持 `?category=&q=`） |
 | GET | `/feed.xml` | RSS 2.0，最近 100 条，kicker 副标题 + 本地图片 enclosure |
 | GET | `/healthz` | `{"ok":true,"items":N}`，无需鉴权 |
@@ -151,15 +157,15 @@ feed.example.com {
 | GET | `/theme.css` | 动态列宽样式（`--column-width`），配合严格 CSP 使用 |
 | DELETE | `/api/v1/feed/items/{guid}` | 需 `Authorization: Bearer <FEED_ADMIN_TOKEN>`，删条目并清理无引用图片/头像；未配置返回 404 |
 
-读接口返回的条目含：`id`、`guid`、`title`、`kicker`、`category`、`body_md`、`body_html`、`summary`、`source_url`、本地化的 `image_url`/`avatar_url`、`stats`、`why_shown`、`content_hash`、`source_updated_at`、`body_long`（纯文本 >1200 字）、`actionable`（行动类分类）、`published_at`、`created_at`、`updated_at`、`icon`、`initial`、`source_domain`、`relative_time`、`full_time`。
+读接口返回的条目含：`id`、`guid`、`title`、`kicker`、`category`（四类之一或 null）、`body_md`、`body_html`、`summary`、`source_url`、本地化的 `image_url`/`avatar_url`、`stats`、`why_shown`、`content_hash`、`source_updated_at`、`body_long`（纯文本 >1200 字）、`actionable`（行动类标记，按原始分类的 确认/待核/选型/决策/行动/待办 计算并随库保存）、`published_at`、`created_at`、`updated_at`、`icon`（四类图标 🏭/🚀/📱/🔭）、`initial`、`source_domain`、`relative_time`、`full_time`。
 
 ## 8. Web 页面行为
 
 - 居中列宽由 `FEED_COLUMN_WIDTH` 控制（默认 960px，`/theme.css` 下发，兼容 CSP `style-src 'self'`）；分类图标、34px 头像、标题 16px/650、正文 15px/1.7。
-- 顶部筛选按钮默认收起筛选面板（分类 chips 按条数降序、搜索框）；筛选/搜索走 JSON 接口并同步 URL query，支持浏览器前进后退。
+- 顶部筛选按钮默认收起筛选面板（分类 chips 固定为「全部」+ 友商信息、产品动态、终端应用、前沿趋势 四类，按此顺序展示、与条数无关，窄屏自动换行以保证四类都可见；另有搜索框）；筛选/搜索走 JSON 接口并同步 URL query，支持浏览器前进后退，旧分类链接自动映射到新类。
 - 无限滚动：首屏 30 条，滚动到底按游标加载，状态显示「加载中… / 没有更多了」；空态提示。
 - 条目：`stats` 两列指标表；`why_shown` 折叠面板；长正文（>1200 字）默认折叠 6 行可展开；配图限高 420px、圆角 16px、懒加载，破图时兜底隐藏；`FEED_SHOW_META=true` 显示「分类 · 域名」。
-- 「更多」菜单：打开原文、复制链接、复制标题（含非 HTTPS 回退与 toast）；「♡ 收藏」写入 `localStorage`（键 `muse-feed:favorites`）；「讨论」按 `FEED_DISCUSS_MODE` 展开「为什么看到这条」或跳转原文；行动类分类（含 确认/待核/选型/决策/行动/待办）显示「立即开始」。
+- 「更多」菜单：打开原文、复制链接、复制标题（含非 HTTPS 回退与 toast）；「♡ 收藏」写入 `localStorage`（键 `muse-feed:favorites`）；「讨论」按 `FEED_DISCUSS_MODE` 展开「为什么看到这条」或跳转原文；`actionable` 为真（原始分类含 确认/待核/选型/决策/行动/待办）的条目显示「立即开始」。
 - 跟随系统浅色/深色（`prefers-color-scheme`）；≤640px 窄屏标题 15px、配图限高 260px、头像 30px，无横向溢出；相对时间每分钟刷新。
 - 严格 CSP（无内联脚本/样式），HTML 清洗后渲染 Markdown，外链 `rel="noopener noreferrer" target="_blank"`。
 
