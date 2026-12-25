@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.textutil import (
+    category_icon,
+    clean_http_url,
+    derive_summary,
+    format_utc,
+    initial_char,
+    markdown_to_html,
+    parse_published_at,
+    relative_time,
+    source_domain,
+)
+
+
+def test_parse_published_at_normalizes_to_utc():
+    dt = parse_published_at('2026-12-25T08:00:00+08:00')
+    assert format_utc(dt) == '2026-12-25T00:00:00.000000+00:00'
+
+
+@pytest.mark.parametrize('raw', ['2026-12-25T08:00:00', '', 'not-a-date', 123, None])
+def test_parse_published_at_rejects_naive_or_invalid(raw):
+    with pytest.raises(ValueError):
+        parse_published_at(raw)
+
+
+def test_clean_http_url():
+    assert clean_http_url(' https://example.com/a?b=1 ') == 'https://example.com/a?b=1'
+    for bad in ['javascript:alert(1)', 'ftp://example.com/a', '//example.com', 'https://exa mple.com', None, 5]:
+        assert clean_http_url(bad) is None
+
+
+def test_source_domain_strips_www():
+    assert source_domain('https://www.example.com/x') == 'example.com'
+    assert source_domain(None) is None
+
+
+def test_markdown_to_html_sanitizes_and_links_new_tab():
+    html = markdown_to_html('**粗体** <script>alert(1)</script> [链接](https://example.com)')
+    assert '<strong>粗体</strong>' in html
+    assert '<script' not in html
+    assert 'target="_blank"' in html
+    assert 'noopener noreferrer' in html
+
+
+def test_markdown_to_html_empty():
+    assert markdown_to_html(None) == ''
+    assert markdown_to_html('   ') == ''
+
+
+def test_derive_summary_strips_markdown_and_truncates():
+    assert derive_summary('# 标题\n\n- 第一项 **重点** [链接](https://x.test)') == '标题 第一项 重点 链接'
+    out = derive_summary('字' * 400)
+    assert len(out) == 301 and out.endswith('…')
+    assert derive_summary('   ') is None
+
+
+def test_category_icons_and_initial():
+    assert category_icon('压电风扇') == '🌀'
+    assert category_icon('压电液泵') == '💧'
+    assert category_icon('驱动芯片') == '🔌'
+    assert category_icon('论文') == '🎓'
+    assert category_icon('未知分类') is None
+    assert initial_char('未知分类', '标题') == '未'
+    assert initial_char(None, 'hello') == 'H'
+    assert initial_char(None, None) == '·'
+
+
+def test_relative_time():
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+    assert relative_time(now - timedelta(seconds=30), now) == '刚刚'
+    assert relative_time(now - timedelta(minutes=5), now) == '5分钟前'
