@@ -3,7 +3,7 @@
 Muse「动态」的接收、存储与展示：Muse 侧定时任务把动态增量推送到本服务，本服务落库、缓存配图、生成 Web 信息流与 RSS。
 
 - 单容器、单 volume（`/data`）：SQLite（WAL）+ 图片 + 每日备份
-- Python 3.12 / FastAPI / Jinja2 / 原生 JS，非 root（uid 10001）运行
+- Python 3.12 / FastAPI / Jinja2 / 原生 JS，非 root（compose 以 `user: "1000:1000"` 运行）
 - 接口：`POST /api/v1/feed/items`（推送）、`GET /api/v1/feed/items`（游标分页）、`GET /feed.xml`（RSS 2.0）、`GET /healthz`、`DELETE /api/v1/feed/items/{guid}`
 
 ## 1. 环境变量
@@ -45,8 +45,10 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/feed/items \
 ## 3. 直接构建 / docker run
 
 ```bash
+mkdir -p data
 docker build -t muse-feed:latest .
 docker run -d --name muse-feed --restart unless-stopped \
+  --user 1000:1000 \
   -p 8080:8080 \
   -e FEED_INGEST_TOKEN="<openssl rand -hex 32 的输出>" \
   -e FEED_TITLE="压电市场动态" \
@@ -55,6 +57,8 @@ docker run -d --name muse-feed --restart unless-stopped \
 ```
 
 `docker compose up -d --build` 与上面等价；容器内 `/data` 必须挂 volume（compose 默认 `./data:/data`）。改代码后 `docker compose up -d --build`；只改环境变量后 `docker compose up -d`。
+
+容器以 uid/gid `1000:1000` 运行，宿主机 `./data` 必须对该用户可写。若目录已由 Docker 以 root 创建导致 `PermissionError: '/data/images'`，执行 `sudo chown -R 1000:1000 ./data` 后重启即可；部署账号 uid 不是 1000 时，把 compose 的 `user` 改成实际值。
 
 ## 4. 反向代理与 HTTPS（生产建议）
 
@@ -165,7 +169,9 @@ Dockerfile / docker-compose.yml / .env.example
 
 ```bash
 docker pull ghcr.io/kid941005/muse-feed:latest
+mkdir -p data
 docker run -d --name muse-feed --restart unless-stopped \
+  --user 1000:1000 \
   -p 8080:8080 \
   -e FEED_INGEST_TOKEN="$(openssl rand -hex 32)" \
   -e FEED_TITLE="压电市场动态" \
