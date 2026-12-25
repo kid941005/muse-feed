@@ -513,17 +513,7 @@
       });
   }
 
-  /* ── 筛选面板 / 客户端筛选 / URL 同步 ────────────────── */
-  var toggle = document.getElementById("filter-toggle");
-  var panel = document.getElementById("filter-panel");
-  if (toggle && panel) {
-    toggle.addEventListener("click", function () {
-      var expanded = toggle.getAttribute("aria-expanded") === "true";
-      toggle.setAttribute("aria-expanded", expanded ? "false" : "true");
-      panel.hidden = expanded;
-    });
-  }
-
+  /* ── 常驻筛选面板 / 客户端筛选 / URL 同步 ────────────── */
   function syncFilterUI() {
     Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (chip) {
       var cat = chip.dataset.category || "";

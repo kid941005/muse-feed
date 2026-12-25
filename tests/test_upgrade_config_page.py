@@ -62,9 +62,10 @@ def test_default_page_layout_config_and_theme(client):
     assert "style-src 'self'" in r.headers["content-security-policy"]
     assert "'unsafe-inline'" not in r.headers["content-security-policy"]
 
-    # 筛选按钮 38px 圆形、默认收起；面板 hidden
-    assert 'class="filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="filter-panel"' in html
-    assert 'class="filter-panel" id="filter-panel" aria-label="筛选" hidden' in html
+    # 筛选面板常驻显示：没有折叠按钮，也不带 hidden 属性
+    assert 'id="filter-toggle"' not in html
+    assert 'class="filter-panel" id="filter-panel" aria-label="筛选">' in html
+    assert 'class="filter-panel" id="filter-panel" aria-label="筛选" hidden' not in html
     assert 'id="search-form"' in html and 'id="search-input"' in html
     # 分类 chips：固定全部 + 四类，按用户指定顺序，与条数无关
     assert re.findall(r'class="chip[^"]*"[^>]*data-category="([^"]*)"', html) == [

@@ -14,15 +14,8 @@
 <div class="page">
   <header class="top">
     <h1 class="site-title">{{ title }}</h1>
-    <button type="button" class="filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="filter-panel" aria-label="筛选" title="筛选">
-      <svg class="filter-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 7h10M18 7h2M4 17h2M10 17h10"></path>
-        <circle cx="16" cy="7" r="2"></circle>
-        <circle cx="8" cy="17" r="2"></circle>
-      </svg>
-    </button>
   </header>
-  <section class="filter-panel" id="filter-panel" aria-label="筛选" hidden>
+  <section class="filter-panel" id="filter-panel" aria-label="筛选">
     <nav class="chips" aria-label="分类筛选">
       <a class="chip{% if not active_category %} is-active{% endif %}" href="/{% if q %}?q={{ q|urlencode }}{% endif %}" data-category=""{% if not active_category %} aria-current="page"{% endif %}>全部</a>
       {% for c in categories %}
