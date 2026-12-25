@@ -28,9 +28,12 @@ class Settings:
     ingest_token: str
     data_dir: Path
     port: int = 8080
-    title: str = "市场动态"
+    title: str = "动态"
     public: bool = True
     admin_token: str = ""
+    column_width: int = 960
+    show_meta: bool = False
+    discuss_mode: str = "why"
 
     @property
     def db_path(self) -> Path:
@@ -61,8 +64,19 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         raise ConfigError(f"FEED_PORT 必须是整数，当前为 {raw_port!r}") from exc
     if not 1 <= port <= 65535:
         raise ConfigError(f"FEED_PORT 必须在 1..65535 之间，当前为 {port}")
+    raw_width = (env.get("FEED_COLUMN_WIDTH") or "960").strip()
+    try:
+        column_width = int(raw_width)
+    except ValueError as exc:
+        raise ConfigError(f"FEED_COLUMN_WIDTH 必须是整数，当前为 {raw_width!r}") from exc
+    if not 1 <= column_width <= 10000:
+        raise ConfigError(f"FEED_COLUMN_WIDTH 必须在 1..10000 之间，当前为 {column_width}")
+    show_meta = _parse_bool(env.get("FEED_SHOW_META"), False, "FEED_SHOW_META")
+    discuss_mode = (env.get("FEED_DISCUSS_MODE") or "why").strip().lower()
+    if discuss_mode not in ("source", "why"):
+        raise ConfigError(f"FEED_DISCUSS_MODE 只能是 source 或 why，当前为 {discuss_mode!r}")
     data_dir = Path((env.get("FEED_DATA_DIR") or "/data").strip() or "/data")
-    title = (env.get("FEED_TITLE") or "").strip() or "市场动态"
+    title = (env.get("FEED_TITLE") or "").strip() or "动态"
     return Settings(
         ingest_token=ingest_token,
         data_dir=data_dir,
@@ -70,4 +84,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         title=title,
         public=public,
         admin_token=admin_token,
+        column_width=column_width,
+        show_meta=show_meta,
+        discuss_mode=discuss_mode,
     )

@@ -15,7 +15,8 @@ def test_load_settings_requires_ingest_token():
 
 def test_load_settings_defaults(tmp_path):
     s = load_settings({'FEED_INGEST_TOKEN': 'tok', 'FEED_DATA_DIR': str(tmp_path)})
-    assert s.port == 8080 and s.public is True and s.title == '市场动态'
+    assert s.port == 8080 and s.public is True and s.title == '动态'
+    assert s.column_width == 960 and s.show_meta is False and s.discuss_mode == 'why'
     assert s.db_path == tmp_path / 'feed.db'
 
 

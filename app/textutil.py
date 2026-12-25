@@ -174,7 +174,7 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _LINE_MARK_RE = re.compile(r"^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d+[.)][ \t]+)", re.M)
 _EMPHASIS_RE = re.compile(r"(\*\*|__|\*|_|~~|`)")
 _SPACE_RE = re.compile(r"\s+")
-SUMMARY_LIMIT = 300
+SUMMARY_LIMIT = 600
 
 
 def markdown_to_text(text: str | None) -> str:
@@ -197,8 +197,20 @@ def derive_summary(body_md: str | None) -> str | None:
     if not text:
         return None
     if len(text) > SUMMARY_LIMIT:
-        return text[:SUMMARY_LIMIT].rstrip() + "…"
+        # 连同省略号在内不超过 SUMMARY_LIMIT 个字符。
+        return text[: SUMMARY_LIMIT - 1].rstrip() + "…"
     return text
+
+
+# ── 行动类分类（前端“立即开始”按钮）─────────────────────────────────────────
+
+ACTIONABLE_KEYWORDS: tuple[str, ...] = ("确认", "待核", "选型", "决策", "行动", "待办")
+
+
+def is_actionable_category(category: str | None) -> bool:
+    if not category:
+        return False
+    return any(keyword in category for keyword in ACTIONABLE_KEYWORDS)
 
 
 # ── 分类头像 ────────────────────────────────────────────────────────────────

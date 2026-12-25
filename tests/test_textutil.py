@@ -54,8 +54,9 @@ def test_markdown_to_html_empty():
 
 def test_derive_summary_strips_markdown_and_truncates():
     assert derive_summary('# 标题\n\n- 第一项 **重点** [链接](https://x.test)') == '标题 第一项 重点 链接'
-    out = derive_summary('字' * 400)
-    assert len(out) == 301 and out.endswith('…')
+    assert derive_summary('字' * 400) == '字' * 400
+    out = derive_summary('字' * 700)
+    assert len(out) == 600 and out.endswith('…')
     assert derive_summary('   ') is None
 
 

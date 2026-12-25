@@ -1,13 +1,16 @@
-"""配图异步下载缓存：SSRF 防护、大小/类型限制、指数退避重试。"""
+"""配图/头像异步下载缓存、base64 上传落盘：SSRF 防护、大小/类型限制、指数退避重试。"""
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import ipaddress
 import logging
 import os
 import re
 import socket
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -232,8 +235,103 @@ def cached_filename(image_url: str, content_type: str) -> str:
     return f"{digest}.{extension_for(content_type)}"
 
 
+# ── base64 上传：魔数嗅探与原子落盘 ─────────────────────────────────────────
+
+UPLOAD_KINDS = ("image", "avatar")
+
+
+def sniff_image_ext(data: bytes) -> str | None:
+    """按文件魔数识别真实格式；不信任客户端声明的 Content-Type。"""
+    if len(data) >= 3 and data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if len(data) >= 8 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if len(data) >= 6 and data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if len(data) >= 6 and data[:4] == b"\x00\x00\x01\x00" and int.from_bytes(data[4:6], "little") > 0:
+        return "ico"
+    return None
+
+
+def decode_image_base64(raw: str) -> bytes:
+    """解码 raw base64 或 data:image/...;base64,... 数据 URI。"""
+    if not isinstance(raw, str):
+        raise ValueError("not-string")
+    text = raw.strip()
+    if text.lower().startswith("data:"):
+        head, sep, payload = text.partition(",")
+        if not sep or ";base64" not in head.lower():
+            raise ValueError("data-uri")
+        text = payload
+    text = re.sub(r"\s+", "", text)
+    if not text:
+        raise ValueError("empty")
+    if "-" in text or "_" in text:
+        text = text.replace("-", "+").replace("_", "/")
+    remainder = len(text) % 4
+    if remainder == 1:
+        raise ValueError("base64")
+    if remainder:
+        text += "=" * (4 - remainder)
+    try:
+        return base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("base64") from exc
+
+
+def validate_upload(raw: str, kind: str = "image", *, max_bytes: int = MAX_BYTES) -> tuple[bytes, str]:
+    """校验 base64 上传：非空、≤10MB、JPEG/PNG/WebP/GIF（头像另许 ICO）。返回 (bytes, ext)。"""
+    if kind not in UPLOAD_KINDS:
+        raise ValueError("kind")
+    data = decode_image_base64(raw)
+    if not data:
+        raise ValueError("empty")
+    if len(data) > max_bytes:
+        raise ValueError("too-large")
+    ext = sniff_image_ext(data)
+    allowed = {"jpg", "png", "webp", "gif"}
+    if kind == "avatar":
+        allowed.add("ico")
+    if ext is None or ext not in allowed:
+        raise ValueError("format")
+    return data, ext
+
+
+def upload_filename(data: bytes, ext: str) -> str:
+    """按内容字节 sha1 命名，同字节同扩展名天然去重。"""
+    digest = hashlib.sha1(data).hexdigest()
+    return f"{digest}.{ext}"
+
+
+def store_upload(images_dir: Path, data: bytes, ext: str) -> tuple[str, str]:
+    """原子写入上传图片；返回 (filename, images/<filename>)。已存在同内容文件时直接复用。"""
+    images_dir = Path(images_dir)
+    images_dir.mkdir(parents=True, exist_ok=True)
+    filename = upload_filename(data, ext)
+    target = images_dir / filename
+    if not target.exists():
+        tmp_name: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=images_dir, prefix=f".{filename}.", suffix=".tmp", delete=False) as fh:
+                tmp_name = fh.name
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, target)
+            tmp_name = None
+        finally:
+            if tmp_name is not None:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+    return filename, f"images/{filename}"
+
+
 def remove_image_if_unreferenced(db: Database, images_dir: Path, image_path: str | None) -> None:
-    """条目删除后清理本地图片；同一文件仍被其它条目引用时保留。"""
+    """条目删除/换图后清理本地文件；同一文件仍被任一条目的图片或头像引用时保留。"""
     if not image_path or not image_path.startswith("images/"):
         return
     filename = image_path.split("/", 1)[1]
@@ -241,7 +339,8 @@ def remove_image_if_unreferenced(db: Database, images_dir: Path, image_path: str
         return
     with db.read() as conn:
         count = conn.execute(
-            "SELECT COUNT(*) FROM feed_items WHERE image_path = ?", (image_path,)
+            "SELECT COUNT(*) FROM feed_items WHERE image_path = ? OR avatar_path = ?",
+            (image_path, image_path),
         ).fetchone()[0]
     if count:
         return
@@ -258,15 +357,21 @@ def remove_image_if_unreferenced(db: Database, images_dir: Path, image_path: str
 @dataclass
 class _Job:
     guid: str
-    image_url: str
+    kind: str
+    url: str
     attempts: int
 
 
 FetchFn = Callable[..., tuple[bytes, str]]
 
+_KIND_COLUMNS: dict[str, tuple[str, str]] = {
+    "image": ("image_path", "image_url"),
+    "avatar": ("avatar_path", "avatar_url"),
+}
+
 
 class ImageWorker:
-    """后台图片缓存 worker：数据库 image_jobs 表即任务队列，重启后自动恢复。"""
+    """后台图片/头像缓存 worker：数据库 image_jobs 表即任务队列，重启后自动恢复。"""
 
     def __init__(
         self,
@@ -310,25 +415,45 @@ class ImageWorker:
     def _recover(self) -> None:
         now = time.time()
         with self.db.write() as conn:
+            # 清理已失效的任务：条目已删、对应 path 已填充、或 URL 已变更/清空。
             conn.execute(
-                "DELETE FROM image_jobs WHERE guid NOT IN ("
-                "SELECT guid FROM feed_items WHERE image_url IS NOT NULL AND image_url <> '' "
-                "AND image_path IS NULL)"
+                "DELETE FROM image_jobs WHERE NOT EXISTS ("
+                "SELECT 1 FROM feed_items f WHERE f.guid = image_jobs.guid AND ("
+                "(image_jobs.kind = 'image' AND f.image_path IS NULL "
+                "AND f.image_url IS NOT NULL AND f.image_url <> '' AND f.image_url = image_jobs.url) OR "
+                "(image_jobs.kind = 'avatar' AND f.avatar_path IS NULL "
+                "AND f.avatar_url IS NOT NULL AND f.avatar_url <> '' AND f.avatar_url = image_jobs.url)))"
             )
-            conn.execute(
-                "INSERT OR IGNORE INTO image_jobs (guid, image_url, attempts, next_attempt_at) "
-                "SELECT guid, image_url, 0, ? FROM feed_items "
-                "WHERE image_url IS NOT NULL AND image_url <> '' AND image_path IS NULL",
-                (now,),
-            )
+            for kind, (path_col, url_col) in _KIND_COLUMNS.items():
+                conn.execute(
+                    f"INSERT OR IGNORE INTO image_jobs (guid, kind, url, attempts, next_attempt_at) "
+                    f"SELECT guid, ?, {url_col}, 0, ? FROM feed_items "
+                    f"WHERE {url_col} IS NOT NULL AND {url_col} <> '' AND {path_col} IS NULL",
+                    (kind, now),
+                )
 
-    def enqueue(self, guid: str, image_url: str) -> None:
+    def enqueue(self, guid: str, url: str, kind: str = "image") -> None:
+        """入队/更新任务；同 URL 的已有任务保留尝试次数与退避时间，不同 URL 重置。"""
+        if kind not in _KIND_COLUMNS:
+            raise ValueError(f"unknown kind: {kind}")
         with self.db.write() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO image_jobs (guid, image_url, attempts, next_attempt_at) "
-                "VALUES (?, ?, 0, ?)",
-                (guid, image_url, time.time()),
+                "INSERT INTO image_jobs (guid, kind, url, attempts, next_attempt_at) "
+                "VALUES (?, ?, ?, 0, ?) "
+                "ON CONFLICT(guid, kind) DO UPDATE SET "
+                "attempts = CASE WHEN image_jobs.url = excluded.url THEN image_jobs.attempts ELSE 0 END, "
+                "next_attempt_at = CASE WHEN image_jobs.url = excluded.url THEN image_jobs.next_attempt_at ELSE excluded.next_attempt_at END, "
+                "last_error = CASE WHEN image_jobs.url = excluded.url THEN image_jobs.last_error ELSE NULL END, "
+                "url = excluded.url",
+                (guid, kind, url, time.time()),
             )
+        self._notify()
+
+    def notify(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
+
+    def _notify(self) -> None:
         with self._cond:
             self._cond.notify_all()
 
@@ -337,14 +462,14 @@ class ImageWorker:
         now = time.time()
         with self.db.read() as conn:
             row = conn.execute(
-                "SELECT guid, image_url, attempts, next_attempt_at FROM image_jobs "
+                "SELECT guid, kind, url, attempts, next_attempt_at FROM image_jobs "
                 "ORDER BY next_attempt_at LIMIT 1"
             ).fetchone()
         if row is None:
             return None, None
         if row["next_attempt_at"] > now:
             return None, row["next_attempt_at"] - now
-        return _Job(row["guid"], row["image_url"], row["attempts"]), 0.0
+        return _Job(row["guid"], row["kind"], row["url"], row["attempts"]), 0.0
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -364,37 +489,41 @@ class ImageWorker:
             try:
                 self._process(job)
             except Exception as exc:
-                log.warning("image worker 处理异常 guid=%s error=%s", job.guid, type(exc).__name__)
+                log.warning("image worker 处理异常 guid=%s kind=%s error=%s", job.guid, job.kind, type(exc).__name__)
                 self._record_failure(job, "internal")
 
     def _process(self, job: _Job) -> None:
+        if job.kind not in _KIND_COLUMNS:
+            self._delete_job(job)
+            return
+        path_col, url_col = _KIND_COLUMNS[job.kind]
         with self.db.read() as conn:
             row = conn.execute(
-                "SELECT image_path FROM feed_items WHERE guid = ?", (job.guid,)
+                f"SELECT {path_col} AS path, {url_col} AS url FROM feed_items WHERE guid = ?",
+                (job.guid,),
             ).fetchone()
-        if row is None or row["image_path"]:
-            with self.db.write() as conn:
-                conn.execute("DELETE FROM image_jobs WHERE guid = ?", (job.guid,))
+        if row is None or row["path"] or row["url"] != job.url:
+            self._delete_job(job)
             return
         try:
             data, content_type = self._fetch(
-                job.image_url, timeout=self.timeout, max_bytes=self.max_bytes
+                job.url, timeout=self.timeout, max_bytes=self.max_bytes
             )
         except UnsafeURLError as exc:
             # 内网/回环/非 http(s) 目标重试也不会成功，直接放弃
-            log.warning("image rejected guid=%s reason=%s", job.guid, exc)
+            log.warning("%s rejected guid=%s reason=%s", job.kind, job.guid, exc)
             self._give_up(job, f"unsafe:{exc}"[:120])
             return
         except ImageError as exc:
-            log.info("image fetch failed guid=%s attempt=%d reason=%s", job.guid, job.attempts + 1, exc)
+            log.info("%s fetch failed guid=%s attempt=%d reason=%s", job.kind, job.guid, job.attempts + 1, exc)
             self._record_failure(job, str(exc)[:120])
             return
         except Exception as exc:
-            log.info("image fetch error guid=%s attempt=%d error=%s", job.guid, job.attempts + 1, type(exc).__name__)
+            log.info("%s fetch error guid=%s attempt=%d error=%s", job.kind, job.guid, job.attempts + 1, type(exc).__name__)
             self._record_failure(job, type(exc).__name__)
             return
 
-        filename = cached_filename(job.image_url, content_type)
+        filename = cached_filename(job.url, content_type)
         target = self.images_dir / filename
         self.images_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.images_dir / f".{filename}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -409,19 +538,28 @@ class ImageWorker:
         rel_path = f"images/{filename}"
         with self.db.write() as conn:
             conn.execute(
-                "UPDATE feed_items SET image_path = ?, updated_at = ? "
-                "WHERE guid = ? AND image_path IS NULL",
-                (rel_path, utc_now_iso(), job.guid),
+                f"UPDATE feed_items SET {path_col} = ?, updated_at = ? "
+                f"WHERE guid = ? AND {path_col} IS NULL AND {url_col} = ?",
+                (rel_path, utc_now_iso(), job.guid, job.url),
             )
-            conn.execute("DELETE FROM image_jobs WHERE guid = ?", (job.guid,))
-        # 条目在下载期间被删、或同一文件已不再被引用时清理孤儿文件。
+            conn.execute(
+                "DELETE FROM image_jobs WHERE guid = ? AND kind = ? AND url = ?",
+                (job.guid, job.kind, job.url),
+            )
+        # 条目在下载期间被删/换图、或同一文件已不再被引用时清理孤儿文件。
         remove_image_if_unreferenced(self.db, self.images_dir, rel_path)
-        log.info("image cached guid=%s file=%s bytes=%d", job.guid, filename, len(data))
+        log.info("%s cached guid=%s file=%s bytes=%d", job.kind, job.guid, filename, len(data))
+
+    def _delete_job(self, job: _Job) -> None:
+        with self.db.write() as conn:
+            conn.execute(
+                "DELETE FROM image_jobs WHERE guid = ? AND kind = ? AND url = ?",
+                (job.guid, job.kind, job.url),
+            )
 
     def _give_up(self, job: _Job, reason: str) -> None:
-        with self.db.write() as conn:
-            conn.execute("DELETE FROM image_jobs WHERE guid = ?", (job.guid,))
-        log.warning("image giving up guid=%s reason=%s", job.guid, reason)
+        self._delete_job(job)
+        log.warning("%s giving up guid=%s reason=%s", job.kind, job.guid, reason)
 
     def _record_failure(self, job: _Job, reason: str) -> None:
         attempts = job.attempts + 1
@@ -431,6 +569,7 @@ class ImageWorker:
         delay = self.retry_base * (2 ** (attempts - 1))
         with self.db.write() as conn:
             conn.execute(
-                "UPDATE image_jobs SET attempts = ?, next_attempt_at = ?, last_error = ? WHERE guid = ?",
-                (attempts, time.time() + delay, reason, job.guid),
+                "UPDATE image_jobs SET attempts = ?, next_attempt_at = ?, last_error = ? "
+                "WHERE guid = ? AND kind = ? AND url = ?",
+                (attempts, time.time() + delay, reason, job.guid, job.kind, job.url),
             )

@@ -1,5 +1,7 @@
-# Muse 动态推送服务 · docker compose 部署示例
-# 使用前：cp .env.example .env，并把 FEED_INGEST_TOKEN 换成 `openssl rand -hex 32` 的输出。
+# Muse 动态推送服务 · docker compose 部署模板
+# 配置直接内联在本文件，不使用 .env / env_file / ${VAR} 插值。
+# 使用前：把 FEED_INGEST_TOKEN 的占位符替换为 `openssl rand -hex 32` 的输出。
+# 含真实令牌的版本只保存在本地或部署服务器，不要提交到公开仓库。
 services:
   muse-feed:
     build: .
@@ -8,13 +10,16 @@ services:
     restart: unless-stopped
     user: "1000:1000"
     ports:
-      - "${FEED_HOST_PORT:-8080}:8080"
+      - "8080:8080"
     environment:
-      FEED_INGEST_TOKEN: "${FEED_INGEST_TOKEN:?请先设置 FEED_INGEST_TOKEN（openssl rand -hex 32）}"
+      FEED_INGEST_TOKEN: "CHANGE_ME_openssl_rand_hex_32"
       FEED_DATA_DIR: /data
       FEED_PORT: "8080"
-      FEED_TITLE: "${FEED_TITLE:-市场动态}"
-      FEED_PUBLIC: "${FEED_PUBLIC:-true}"
-      FEED_ADMIN_TOKEN: "${FEED_ADMIN_TOKEN:-}"
+      FEED_TITLE: "动态"
+      FEED_COLUMN_WIDTH: "960"
+      FEED_SHOW_META: "false"
+      FEED_DISCUSS_MODE: "why"
+      FEED_PUBLIC: "true"
+      FEED_ADMIN_TOKEN: ""
     volumes:
       - ./data:/data

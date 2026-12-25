@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -15,7 +16,9 @@ from .textutil import (
     format_utc,
     full_time,
     initial_char,
+    is_actionable_category,
     markdown_to_html,
+    markdown_to_text,
     parse_stored_utc,
     relative_time,
     source_domain,
@@ -82,8 +85,29 @@ def media_url_for(image_path: str | None) -> str | None:
     return "/media/" + parts[1]
 
 
+def parse_stats(raw: str | None) -> list[dict[str, str]]:
+    """stats_json → [{label, value}]；损坏或非列表一律按空处理。"""
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict[str, str]] = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        label = entry.get("label")
+        value = entry.get("value")
+        if isinstance(label, str) and isinstance(value, str):
+            out.append({"label": label, "value": value})
+    return out
+
+
 def serialize_item(row, now: datetime | None = None) -> dict:
-    """数据库行 → API 条目。对外只暴露本地 /media 图片地址，不暴露原始外链。"""
+    """数据库行 → API 条目。对外只暴露本地 /media 图片/头像地址，不暴露原始外链。"""
     now = now or utc_now()
     published = parse_stored_utc(row["published_at"])
     category = row["category"] or None
@@ -91,6 +115,7 @@ def serialize_item(row, now: datetime | None = None) -> dict:
     summary = row["summary"] or derive_summary(body_md) or ""
     body_html = markdown_to_html(body_md) if body_md else ""
     source_url = row["source_url"] or None
+    stats = parse_stats(row["stats_json"])
     return {
         "id": row["id"],
         "guid": row["guid"],
@@ -102,7 +127,13 @@ def serialize_item(row, now: datetime | None = None) -> dict:
         "summary": summary,
         "source_url": source_url,
         "image_url": media_url_for(row["image_path"]),
-        "avatar_url": row["avatar_url"] or None,
+        "avatar_url": media_url_for(row["avatar_path"]),
+        "stats": stats,
+        "why_shown": row["why_shown"] or None,
+        "content_hash": row["content_hash"] or None,
+        "source_updated_at": row["source_updated_at"] or None,
+        "body_long": len(markdown_to_text(body_md)) > 1200 if body_md else False,
+        "actionable": is_actionable_category(category),
         "published_at": format_utc(published),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
